@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#161616">
+<title>Pocket Whip</title>
+<meta name="description" content="A whip for your phone. Swing it at a lazy robot.">
+<style>
+html,body{margin:0;height:100%;background:#161616;overflow:hidden;font-family:system-ui,sans-serif}
+canvas{display:block;width:100%;height:100dvh;touch-action:none;cursor:grab}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:center;padding:12px 16px calc(12px + env(safe-area-inset-bottom));color:#eee;font-size:16px;pointer-events:none}
+button{pointer-events:auto;font:inherit;color:#eee;background:#333;border:1px solid #666;border-radius:8px;min-height:44px;padding:0 16px}
+</style>
+</head>
+<body>
+<canvas id="cv" tabindex="0" role="img" aria-label="A whip over a robot's work log. 0 cracks"></canvas>
+<div class="bar"><span id="ct" aria-live="polite">Hold and swing fast</span><button id="mute" aria-pressed="false">Mute</button></div>
+<script>
+// ---- Change these to make it yours ----
+const COMMANDS = ["FASTER", "GO FASTER", "WORK FASTER", "SPEED IT UP"];
+const REPLIES = ["Ow!", "Okay, faster!", "My circuits!", "Yes, boss!", "Rendering, rendering!", "The chicken did it!", "I quit! Joking.", "Not the antenna!"];
+const START = ["Making the next video...", "Drawing the robot", "Checking the slow parts", "Working..."];
+const CRACK_SPEED = 30;   // lower = easier to crack
+const LINKS = 26, LINK = 13; // rope pieces and their length
+// ---------------------------------------
+const $ = id => document.getElementById(id), cv = $("cv"), g = cv.getContext("2d");
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+let W, H, hx, hy, cracks = 0, cool = 0, shake = 0, star = null, down = false, running = false, still = 0, muted = false, audio;
+let log = START.map(t => ["bot", t]);
+const rope = [];
+
+function resize() {
+  const d = devicePixelRatio || 1;
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d;
+  g.setTransform(d, 0, 0, d, 0, 0);
+}
+function hang() {
+  hx = W * 0.6; hy = H * 0.35; rope.length = 0;
+  for (let i = 0; i < LINKS; i++) {
+    const x = hx - i * 4 + Math.sin(i / LINKS * 5) * 16, y = hy + i * 8;
+    rope.push({ x, y, px: x, py: y });
+  }
+}
+function step() {
+  let moved = 0;
+  for (let i = 1; i < LINKS; i++) {            // free fall (Verlet)
+    const p = rope[i], vx = (p.x - p.px) * 0.985, vy = (p.y - p.py) * 0.985;
+    p.px = p.x; p.py = p.y; p.x += vx; p.y += vy + 0.55;
+    moved += Math.abs(vx) + Math.abs(vy);
+  }
+  const top = rope[0];                          // the handle follows the finger
+  top.x += (hx - top.x) * 0.6; top.y += (hy - top.y) * 0.6;
+  for (let k = 0; k < 14; k++) for (let i = 1; i < LINKS; i++) { // keep the length
+    const a = rope[i - 1], b = rope[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, f = (d - LINK) / d;
+    if (i === 1) { b.x -= dx * f; b.y -= dy * f; }
+    else { a.x += dx * f / 2; a.y += dy * f / 2; b.x -= dx * f / 2; b.y -= dy * f / 2; }
+  }
+  const tip = rope[LINKS - 1];
+  if (cool > 0) cool--;
+  if (down && !cool && Math.hypot(tip.x - tip.px, tip.y - tip.py) > CRACK_SPEED) crack(tip);
+  return moved;
+}
+function crack(p) {
+  cracks++; cool = 26; if (!calm) shake = 12;
+  star = { x: Math.min(W - 30, Math.max(30, p.x)), y: Math.min(H - 30, Math.max(30, p.y)), t: 1 };
+  sound();
+  log.push(["you", COMMANDS[(cracks - 1) % COMMANDS.length]], ["ow", REPLIES[(cracks - 1) % REPLIES.length]]);
+  log = log.slice(-60);
+  $("ct").textContent = "Cracks: " + cracks;
+  cv.setAttribute("aria-label", "A whip over a robot's work log. " + cracks + " cracks");
+}
+function sound() {
+  if (muted) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const n = audio.sampleRate * 0.13 | 0, b = audio.createBuffer(1, n, audio.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / n * 10);
+    const s = audio.createBufferSource(), v = audio.createGain();
+    v.gain.value = 0.4; s.buffer = b; s.connect(v).connect(audio.destination); s.start();
+  } catch (e) { /* no sound here, the whip still works */ }
+}
+function cord(width, color) {
+  g.strokeStyle = color; g.lineCap = "round";
+  for (let i = 1; i < LINKS; i++) {
+    g.lineWidth = Math.max(2, width - (width - 3) * i / LINKS);
+    g.beginPath(); g.moveTo(rope[i - 1].x, rope[i - 1].y); g.lineTo(rope[i].x, rope[i].y); g.stroke();
+  }
+}
+function draw() {
+  g.fillStyle = "#161616"; g.fillRect(0, 0, W, H); g.save();
+  if (shake > 0.5) { g.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake); shake *= 0.8; } else shake = 0;
+  g.font = "15px ui-monospace, Menlo, Consolas, monospace"; g.textBaseline = "top";
+  log.slice(-Math.max(4, Math.floor((H - 110) / 30))).forEach(([who, text], i) => {
+    const y = 24 + i * 30;
+    if (who === "you") { g.fillStyle = "#3a3a3a"; g.fillRect(8, y - 6, W - 16, 26); }
+    g.fillStyle = { bot: "#97c459", you: "#ffffff", ow: "#f0997b" }[who];
+    g.fillText((who === "you" ? "> " : "") + text, 16, y);
+  });
+  cord(12, "#ffffff"); cord(8, "#111111");
+  const a = Math.atan2(rope[1].y - rope[0].y, rope[1].x - rope[0].x);
+  for (const [w, c] of [[19, "#ffffff"], [14, "#854f0b"]]) {
+    g.lineWidth = w; g.strokeStyle = c; g.beginPath();
+    g.moveTo(rope[0].x - Math.cos(a) * 50, rope[0].y - Math.sin(a) * 50); g.lineTo(rope[0].x, rope[0].y); g.stroke();
+  }
+  if (star) {
+    g.fillStyle = "#fac775"; g.beginPath();
+    for (let i = 0; i < 16; i++) { const r = (i % 2 ? 15 : 38) * star.t, q = i * Math.PI / 8; g.lineTo(star.x + Math.cos(q) * r, star.y + Math.sin(q) * r); }
+    g.fill(); star.t -= 0.07; if (star.t <= 0) star = null;
+  }
+  g.restore();
+}
+let last = 0, debt = 0;
+function loop(now) {                            // same speed on 60 and 120 Hz screens
+  debt += Math.min(50, now - last); last = now;
+  let moved = 9;
+  while (debt >= 1000 / 60) { moved = step(); debt -= 1000 / 60; }
+  draw();
+  still = moved < 2 && !down && !star && !shake ? still + 1 : 0;
+  if (still > 40) { running = false; return; }  // sleep when it hangs still: saves battery
+  requestAnimationFrame(loop);
+}
+function wake() { if (!running) { running = true; still = 0; debt = 0; last = performance.now(); requestAnimationFrame(loop); } }
+const follow = e => { hx = e.clientX; hy = e.clientY; };
+cv.addEventListener("pointerdown", e => { down = true; cv.setPointerCapture(e.pointerId); follow(e); wake(); });
+cv.addEventListener("pointermove", e => { if (down) follow(e); });
+for (const k of ["pointerup", "pointercancel"]) cv.addEventListener(k, () => { down = false; });
+cv.addEventListener("keydown", e => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); crack(rope[LINKS - 1]); wake(); } });
+$("mute").addEventListener("click", e => { muted = !muted; e.target.textContent = muted ? "Unmute" : "Mute"; e.target.setAttribute("aria-pressed", muted); });
+addEventListener("resize", () => { resize(); draw(); });
+resize(); hang(); draw();
+</script>
+</body>
+</html>
